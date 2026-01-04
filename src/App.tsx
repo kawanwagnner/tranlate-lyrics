@@ -26,6 +26,7 @@ export default function App() {
   const [showHistory, setShowHistory] = useState(false);
   const [manualEdits, setManualEdits] = useState<ManualEdit[]>([]);
   const [lastTranslated, setLastTranslated] = useState("");
+  const [isLoaded, setIsLoaded] = useState(false);
   
   const textareaRef1 = useRef<HTMLTextAreaElement>(null);
   const textareaRef2 = useRef<HTMLTextAreaElement>(null);
@@ -34,40 +35,64 @@ export default function App() {
   useEffect(() => {
     const savedText = localStorage.getItem("originalText");
     const savedTranslated = localStorage.getItem("translatedText");
+    const savedLastTranslated = localStorage.getItem("lastTranslated");
     const savedLocked = localStorage.getItem("isLocked");
     const savedHistory = localStorage.getItem("translationHistory");
     const savedEdits = localStorage.getItem("manualEdits");
     
+    console.log("🔍 Carregando do localStorage:");
+    console.log("  - History:", savedHistory ? JSON.parse(savedHistory).length + " items" : "vazio");
+    console.log("  - ManualEdits:", savedEdits ? JSON.parse(savedEdits).length + " edições" : "vazio");
+    console.log("  - LastTranslated:", savedLastTranslated ? "OK" : "vazio");
+    
     if (savedText) setText(savedText);
-    if (savedTranslated) {
-      setTranslated(savedTranslated);
-      setLastTranslated(savedTranslated);
-    }
+    if (savedTranslated) setTranslated(savedTranslated);
+    if (savedLastTranslated) setLastTranslated(savedLastTranslated);
     if (savedLocked) setIsLocked(savedLocked === "true");
-    if (savedHistory) setHistory(JSON.parse(savedHistory));
-    if (savedEdits) setManualEdits(JSON.parse(savedEdits));
+    if (savedHistory) {
+      const parsed = JSON.parse(savedHistory);
+      console.log("✅ Histórico carregado:", parsed);
+      setHistory(parsed);
+    }
+    if (savedEdits) {
+      const parsed = JSON.parse(savedEdits);
+      console.log("✅ Edições carregadas:", parsed);
+      setManualEdits(parsed);
+    }
+    
+    setIsLoaded(true); // Marca como carregado
   }, []);
 
   // Salva no localStorage quando mudar
   useEffect(() => {
-    if (text) localStorage.setItem("originalText", text);
-  }, [text]);
+    if (isLoaded && text) localStorage.setItem("originalText", text);
+  }, [text, isLoaded]);
 
   useEffect(() => {
-    if (translated) localStorage.setItem("translatedText", translated);
-  }, [translated]);
+    if (isLoaded && translated) localStorage.setItem("translatedText", translated);
+  }, [translated, isLoaded]);
 
   useEffect(() => {
-    localStorage.setItem("isLocked", isLocked.toString());
-  }, [isLocked]);
+    if (isLoaded && lastTranslated) localStorage.setItem("lastTranslated", lastTranslated);
+  }, [lastTranslated, isLoaded]);
 
   useEffect(() => {
-    localStorage.setItem("translationHistory", JSON.stringify(history));
-  }, [history]);
+    if (isLoaded) localStorage.setItem("isLocked", isLocked.toString());
+  }, [isLocked, isLoaded]);
 
   useEffect(() => {
-    localStorage.setItem("manualEdits", JSON.stringify(manualEdits));
-  }, [manualEdits]);
+    if (isLoaded) {
+      console.log("💾 Salvando translationHistory:", history.length, "items");
+      localStorage.setItem("translationHistory", JSON.stringify(history));
+    }
+  }, [history, isLoaded]);
+
+  useEffect(() => {
+    if (isLoaded) {
+      console.log("💾 Salvando manualEdits:", manualEdits);
+      localStorage.setItem("manualEdits", JSON.stringify(manualEdits));
+    }
+  }, [manualEdits, isLoaded]);
 
   // Auto scroll
   useEffect(() => {
@@ -91,6 +116,9 @@ export default function App() {
 
   // Detecta edições manuais
   const handleTranslatedChange = (newValue: string) => {
+    console.log("🖊️ Detectando edições...");
+    console.log("  - lastTranslated existe?", !!lastTranslated);
+    
     if (lastTranslated) {
       // Detecta quais linhas foram editadas comparando com a tradução original
       const originalLines = lastTranslated.split("\n");
@@ -109,10 +137,15 @@ export default function App() {
         }
       });
 
+      console.log("  - Edições detectadas:", newEdits.length);
+
       // Remove edições que voltaram ao original
       const editsToKeep = newEdits.filter(edit => 
         edit.originalText !== edit.editedText
       );
+
+      console.log("  - Edições mantidas:", editsToKeep.length);
+      console.log("  - Edições:", editsToKeep);
 
       setManualEdits(editsToKeep);
     }
@@ -142,9 +175,57 @@ export default function App() {
   // Função pra checar se é um acorde musical
   const isChord = (line: string): boolean => {
     const trimmed = line.trim();
-    // Regex pra acordes: C, C#, Db, Cm, C#m, etc.
+    if (!trimmed) return false;
+    
+    // Se a linha tem apenas acordes separados por espaços
+    const parts = trimmed.split(/\s+/);
     const chordPattern = /^[A-G](#|b)?(m|maj|sus|dim|aug|add)?[0-9]?$/;
-    return chordPattern.test(trimmed);
+    return parts.every(part => chordPattern.test(part));
+  };
+
+  // Extrai acordes e suas posições de uma linha
+  const extractChords = (line: string): { chord: string; position: number }[] => {
+    const chords: { chord: string; position: number }[] = [];
+    const chordPattern = /[A-G](#|b)?(m|maj|sus|dim|aug|add)?[0-9]?/g;
+    let match;
+    
+    while ((match = chordPattern.exec(line)) !== null) {
+      chords.push({ chord: match[0], position: match.index });
+    }
+    
+    return chords;
+  };
+
+  // Reposiciona acordes proporcionalmente ao novo comprimento da linha
+  const repositionChords = (
+    originalLine: string,
+    translatedLine: string,
+    chords: { chord: string; position: number }[]
+  ): string => {
+    if (chords.length === 0) return translatedLine;
+    
+    const originalLength = originalLine.length;
+    const translatedLength = translatedLine.length;
+    
+    if (originalLength === 0) return translatedLine;
+    
+    // Calcula novas posições proporcionalmente
+    const newPositions = chords.map(c => ({
+      chord: c.chord,
+      position: Math.round((c.position / originalLength) * translatedLength)
+    }));
+    
+    // Constrói linha com acordes reposicionados
+    let result = "";
+    let lastPos = 0;
+    
+    newPositions.forEach((c) => {
+      const pos = Math.min(c.position, translatedLength);
+      result += " ".repeat(Math.max(0, pos - lastPos)) + c.chord;
+      lastPos = pos + c.chord.length;
+    });
+    
+    return result;
   };
 
   async function translate() {
@@ -158,7 +239,14 @@ export default function App() {
       // Separa linhas que são acordes das que não são, MANTENDO LINHAS VAZIAS
       const lines = text.split("\n");
       const linesToTranslate: string[] = [];
-      const lineMap: { index: number; isChord: boolean; isEmpty: boolean; original: string }[] = [];
+      const lineMap: { 
+        index: number; 
+        isChord: boolean; 
+        isEmpty: boolean; 
+        original: string;
+        chords?: { chord: string; position: number }[];
+        previousLineIndex?: number;
+      }[] = [];
       
       lines.forEach((line, idx) => {
         const trimmedLine = line.trim();
@@ -167,8 +255,15 @@ export default function App() {
           // Linha vazia - não traduz
           lineMap.push({ index: idx, isChord: false, isEmpty: true, original: line });
         } else if (isChord(line)) {
-          // Acorde - não traduz
-          lineMap.push({ index: idx, isChord: true, isEmpty: false, original: line });
+          // Linha só de acordes - salva posições e associa com próxima linha de letra
+          const chords = extractChords(line);
+          lineMap.push({ 
+            index: idx, 
+            isChord: true, 
+            isEmpty: false, 
+            original: line,
+            chords: chords
+          });
         } else {
           // Texto normal - traduz
           lineMap.push({ index: idx, isChord: false, isEmpty: false, original: line });
@@ -220,7 +315,15 @@ export default function App() {
               // Mantém linha vazia exatamente como era
               return item.original;
             } else if (item.isChord) {
-              // Mantém acorde exatamente como era
+              // Linha de acordes - verifica se tem linha de letra logo abaixo
+              const nextItem = lineMap[idx + 1];
+              if (nextItem && !nextItem.isChord && !nextItem.isEmpty && item.chords) {
+                // Tem linha de letra abaixo - reposiciona os acordes
+                const originalLyricLine = nextItem.original;
+                const translatedLyricLine = translatedLines[translatedIdx] || originalLyricLine;
+                return repositionChords(originalLyricLine, translatedLyricLine, item.chords);
+              }
+              // Mantém acorde como estava se não tem letra abaixo
               return item.original;
             } else {
               // Verifica se há edição manual para esta linha
@@ -236,6 +339,8 @@ export default function App() {
           setTranslated(finalTranslation);
           setLastTranslated(finalTranslation);
           
+          console.log("📝 Adicionando ao histórico...");
+          
           // Adiciona ao histórico
           const historyItem: TranslationHistory = {
             id: Date.now().toString(),
@@ -243,7 +348,14 @@ export default function App() {
             original: text,
             translated: finalTranslation
           };
-          setHistory(prev => [historyItem, ...prev].slice(0, 10)); // Mantém últimas 10
+          
+          console.log("  - Item criado:", historyItem);
+          
+          setHistory(prev => {
+            const newHistory = [historyItem, ...prev].slice(0, 10);
+            console.log("  - Novo histórico terá", newHistory.length, "items");
+            return newHistory;
+          });
           
         } else {
           console.error("Resposta sem translations");
