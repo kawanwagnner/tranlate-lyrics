@@ -160,6 +160,29 @@ export default function App() {
     setManualEdits([]); // Limpa edições ao restaurar
     setShowHistory(false);
   };
+
+  // Função para baixar arquivo com as letras
+  const downloadLyrics = () => {
+    const content = `Versão em Português:
+${text}
+
+
+================================================
+
+
+Versão em Inglês:
+${translated}`;
+
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'traducao-letra.txt';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
   const handleScroll1 = (e: React.UIEvent<HTMLTextAreaElement>) => {
     if (textareaRef2.current) {
       textareaRef2.current.scrollTop = e.currentTarget.scrollTop;
@@ -521,13 +544,24 @@ export default function App() {
             </div>
           </div>
 
-          <button
-            onClick={translate}
-            disabled={loading}
-            className="px-6 py-3 bg-indigo-600 rounded-xl hover:bg-indigo-500 disabled:opacity-50"
-          >
-            Traduzir
-          </button>
+          <div className="flex items-center gap-3">
+            <button
+              onClick={downloadLyrics}
+              disabled={!text || !translated}
+              className="px-6 py-3 bg-purple-600 rounded-xl hover:bg-purple-500 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-colors"
+              title="Baixar letra em português e inglês"
+            >
+              💾 Salvar Letra
+            </button>
+
+            <button
+              onClick={translate}
+              disabled={loading}
+              className="px-6 py-3 bg-indigo-600 rounded-xl hover:bg-indigo-500 disabled:opacity-50 transition-colors"
+            >
+              Traduzir
+            </button>
+          </div>
         </div>
 
       </div>
